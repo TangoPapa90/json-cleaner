@@ -1,17 +1,33 @@
-#!/usr/bin/env python3
+#!/usr/bin/env python
 """JSON Cleaner: convert Kibana/Elastic JSON or NDJSON into a filterable Excel workbook.
 
-Usage: python json_cleaner.py alerts.json [-o alerts.xlsx]
-Install: pip install -r requirements.txt
+Drag and drop: run this file with no arguments, then drop a log onto its window.
+Command line:  python json_cleaner.py alerts.json [-o alerts.xlsx]
+Install first: python -m pip install -r requirements.txt
 """
 import argparse
 import codecs
 import json
 import re
+import shlex
+import sys
 from pathlib import Path
-from openpyxl import Workbook
-from openpyxl.styles import Font, PatternFill, Alignment
-from openpyxl.utils import get_column_letter
+
+try:
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill, Alignment
+    from openpyxl.utils import get_column_letter
+except ImportError:
+    print('JSON Cleaner needs openpyxl. Open a terminal and run:')
+    print(f'    python -m pip install -r "{Path(__file__).with_name("requirements.txt")}"')
+    print(f'(This window is using {sys.executable})')
+    # Keep a double-clicked window open long enough to read the message.
+    if len(sys.argv) == 1:
+        try:
+            input('Press Enter to close.')
+        except EOFError:
+            pass
+    sys.exit(1)
 
 # Characters an Excel file cannot store: control characters, plus broken Unicode
 # (lone surrogates, U+FFFE, U+FFFF) that would leave the workbook unreadable.
@@ -130,8 +146,64 @@ def convert(input_path, output_path):
     wb.save(output_path)
     return count
 
-# Command-line entry point.
+# Turn an exception from convert() into a short message for the user.
+def error_message(exc):
+    if isinstance(exc, RecursionError):
+        return 'Error: the JSON is nested too deeply to read.'
+    return f'Error: {exc}'
+
+# Terminals "type" the path of a dropped file, quoting it in different ways.
+# Return the plain path.
+def dropped_path(text, windows=sys.platform == 'win32'):
+    text = text.strip()
+    if windows:
+        # PowerShell-style drops look like: & 'C:\My Logs\alerts.json'
+        return Path(text.removeprefix('& ').strip('"\''))
+    # macOS and Linux escape spaces with backslashes, which shlex understands.
+    try:
+        parts = shlex.split(text)
+    except ValueError:
+        parts = []
+    return Path(parts[0] if len(parts) == 1 else text)
+
+# Pick a name next to the log that is not taken: alerts.xlsx, alerts (1).xlsx, ...
+def free_output_path(source):
+    output = source.with_suffix('.xlsx')
+    number = 1
+    while output.exists():
+        output = source.with_name(f'{source.stem} ({number}).xlsx')
+        number += 1
+    return output
+
+# Drag-and-drop mode: convert one dropped file after another until the user
+# presses Enter on an empty line. Errors are shown without closing the window.
+def drag_and_drop():
+    print('JSON Cleaner')
+    print('Drag a .json or .ndjson log onto this window, then press Enter.')
+    print('To quit, press Enter on its own.')
+    while True:
+        try:
+            text = input('\nLog file: ')
+        except (EOFError, KeyboardInterrupt):
+            return
+        if not text.strip():
+            return
+        try:
+            source = dropped_path(text)
+            if not source.is_file():
+                print(f'File not found: {source}')
+                continue
+            output = free_output_path(source)
+            count = convert(source, output)
+            print(f'Saved {count} records to {output}')
+        except (ValueError, OSError, RecursionError) as exc:
+            print(error_message(exc))
+
+# Command-line entry point. With no arguments, start drag-and-drop mode.
 def main():
+    if len(sys.argv) == 1:
+        drag_and_drop()
+        return
     parser = argparse.ArgumentParser(description='Clean JSON/NDJSON security alerts into Excel columns.')
     parser.add_argument('input', type=Path, help='Input .json or .ndjson file')
     parser.add_argument('-o', '--output', type=Path, help='Output .xlsx file')
@@ -149,10 +221,8 @@ def main():
     # Bad input should give a short message, not a Python traceback.
     try:
         count = convert(args.input, output)
-    except RecursionError:
-        parser.exit(1, 'Error: the JSON is nested too deeply to read.\n')
-    except (ValueError, OSError) as exc:
-        parser.exit(1, f'Error: {exc}\n')
+    except (ValueError, OSError, RecursionError) as exc:
+        parser.exit(1, error_message(exc) + '\n')
     print(f'Saved {count} records to {output}')
 
 if __name__ == '__main__':

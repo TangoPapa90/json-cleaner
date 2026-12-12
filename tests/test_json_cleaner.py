@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from openpyxl import load_workbook
 
-from json_cleaner import FIELDS, convert
+from json_cleaner import FIELDS, convert, dropped_path
 
 ROOT = Path(__file__).parent.parent
 SCRIPT = ROOT / 'json_cleaner.py'
@@ -140,3 +140,33 @@ runpy.run_path(sys.argv[0], run_name='__main__')
     result = subprocess.run([sys.executable, '-c', code, str(SCRIPT), str(EXAMPLE),
                              '-o', str(tmp_path / 'out.xlsx')], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
+
+
+# Each terminal formats a dropped file's path differently.
+@pytest.mark.parametrize('text, windows, expected', [
+    (r'C:\logs\a.json', True, r'C:\logs\a.json'),
+    (r'"C:\My Logs\a.json" ', True, r'C:\My Logs\a.json'),
+    (r"& 'C:\My Logs\a.json'", True, r'C:\My Logs\a.json'),
+    (r'/tmp/My\ Logs/a.json ', False, '/tmp/My Logs/a.json'),
+    ("'/tmp/My Logs/a.json'", False, '/tmp/My Logs/a.json'),
+])
+def test_dropped_path(text, windows, expected):
+    assert dropped_path(text, windows) == Path(expected)
+
+
+# One session: a missing file, a bad file, then the same good file twice.
+def test_drag_and_drop_session(tmp_path):
+    folder = tmp_path / 'My Logs'
+    folder.mkdir()
+    good, bad = folder / 'alerts.json', folder / 'bad.json'
+    good.write_text(json.dumps([NESTED, FLAT]), encoding='utf-8')
+    bad.write_text('not json', encoding='utf-8')
+    drops = [folder / 'missing.json', bad, good, good]
+    typed = ''.join(f'"{path}"\n' for path in drops) + '\n'
+    result = subprocess.run([sys.executable, str(SCRIPT)], input=typed,
+                            capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert 'File not found' in result.stdout
+    assert 'Error: Invalid JSON' in result.stdout
+    assert result.stdout.count('Saved 2 records') == 2
+    assert sorted(p.name for p in folder.glob('*.xlsx')) == ['alerts (1).xlsx', 'alerts.xlsx']

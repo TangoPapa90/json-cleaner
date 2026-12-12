@@ -22,13 +22,21 @@ It runs entirely on your computer. Your logs are never uploaded, and your input 
 
 ## Install
 
-You need Python 3.8 or newer. Download or clone this repo, then run this in its folder:
+You need Python 3.9 or newer. Download or clone this repo, then run this in its folder:
 
 ```
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
 ```
 
-## Use
+## Use: drag and drop
+
+1. Run `json_cleaner.py`. On Windows you can double-click it; otherwise run `python json_cleaner.py`.
+2. Drag your JSON log onto the window that opens, then press Enter.
+3. The Excel file appears in the same folder as your log.
+
+You can keep dropping files, one at a time. Press Enter on its own to quit. Existing spreadsheets are never replaced: if `alerts.xlsx` is taken, you get `alerts (1).xlsx`.
+
+## Use: command line
 
 ```
 python json_cleaner.py alerts.json
@@ -77,7 +85,7 @@ Logs often contain usernames, IP addresses and hostnames. The `.gitignore` keeps
 ## Run the tests
 
 ```
-pip install pytest
+python -m pip install pytest
 python -m pytest
 ```
 

@@ -3,7 +3,7 @@
 ## What the script does
 
 - **Runs locally.** It makes no network connections and starts no other programs. A test checks this. The only step that uses the internet is installing the dependencies with `pip`.
-- **Reads one file and writes one file.** Your input file is never changed, and an existing spreadsheet is only replaced if you pass `--force`. While saving, the Excel library briefly uses a temporary file on your computer.
+- **Writes one spreadsheet per log.** Your input file is never changed, and an existing spreadsheet is only replaced if you pass `--force` on the command line. While saving, the Excel library briefly uses a temporary file on your computer.
 - **Treats log content as untrusted.** Attackers can control text that ends up in logs. Values that look like formulas are stored as plain text, and nothing in a log is ever run as code.
 - **Pins its dependencies.** `requirements.txt` lists exact versions and hashes, so `pip` refuses a package that has been swapped or altered.
 
