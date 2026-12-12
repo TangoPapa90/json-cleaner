@@ -1,5 +1,7 @@
 """Tests for JSON Cleaner. Run from the repo root: python -m pytest"""
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -7,7 +9,9 @@ from openpyxl import load_workbook
 
 from json_cleaner import FIELDS, convert
 
-EXAMPLE = Path(__file__).parent.parent / 'examples' / 'sample_alerts.ndjson'
+ROOT = Path(__file__).parent.parent
+SCRIPT = ROOT / 'json_cleaner.py'
+EXAMPLE = ROOT / 'examples' / 'sample_alerts.ndjson'
 
 NESTED = {'_source': {'message': 'first', 'host': {'name': 'host-a'}}}
 FLAT = {'fields': {'message': ['second'], 'host.name': ['host-b']}}
@@ -43,14 +47,22 @@ def test_multiple_values_are_joined(tmp_path):
     assert rows[0]['source.ip'] == '192.0.2.1, 192.0.2.2'
 
 
-def test_formulas_are_neutralised(tmp_path):
-    rows = rows_from(json.dumps({'message': '=1+1'}), tmp_path)
-    assert rows[0]['message'] == "'=1+1"
+@pytest.mark.parametrize('text', ['=1+1', '+1', '-1', '@SUM(1)', ' =1+1', "=cmd|' /C calc'!A0"])
+def test_formulas_are_neutralised(text, tmp_path):
+    rows = rows_from(json.dumps({'message': text}), tmp_path)
+    assert rows[0]['message'] == "'" + text
 
 
 def test_control_characters_are_removed(tmp_path):
     rows = rows_from(json.dumps({'message': 'a\x00b\x1b[31m'}), tmp_path)
     assert rows[0]['message'] == 'ab[31m'
+
+
+# These used to produce a workbook that could not be opened.
+@pytest.mark.parametrize('bad', ['\ud800', '\ufffe', '\uffff'])
+def test_broken_unicode_is_removed(bad, tmp_path):
+    rows = rows_from(json.dumps({'message': f'a{bad}b'}), tmp_path)
+    assert rows[0]['message'] == 'ab'
 
 
 # U+2028 counts as a line break to str.splitlines() but is valid inside JSON.
@@ -68,3 +80,63 @@ def test_invalid_json_reports_the_line(tmp_path):
 def test_bundled_example(tmp_path):
     rows = rows_from(EXAMPLE.read_text(encoding='utf-8'), tmp_path)
     assert len(rows) == 3
+
+
+# Run the script the way a user does and return the finished process.
+def run_cli(*args):
+    return subprocess.run([sys.executable, str(SCRIPT), *map(str, args)],
+                          capture_output=True, text=True)
+
+
+def test_utf16_input(tmp_path):
+    source = tmp_path / 'in.json'
+    source.write_text(json.dumps({'message': 'hi'}), encoding='utf-16')
+    assert convert(source, tmp_path / 'out.xlsx') == 1
+
+
+# Bad input must fail with a short message, no traceback and no output file.
+@pytest.mark.parametrize('data', [
+    b'', b'42', b'not json', b'{"message": "\xff"}', b'{"unknown": 1}',
+    b'{"message": ' + b'9' * 5000 + b'}',
+    b'[' * 200000 + b']' * 200000,
+], ids=['empty', 'scalar', 'not-json', 'bad-utf8', 'no-known-fields', 'huge-number', 'deep-nesting'])
+def test_bad_input_fails_cleanly(data, tmp_path):
+    source, output = tmp_path / 'in.json', tmp_path / 'out.xlsx'
+    source.write_bytes(data)
+    result = run_cli(source, '-o', output)
+    assert result.returncode == 1
+    assert result.stderr.startswith('Error: ')
+    assert 'Traceback' not in result.stderr
+    assert not output.exists()
+
+
+def test_existing_output_needs_force(tmp_path):
+    output = tmp_path / 'out.xlsx'
+    output.write_text('keep me')
+    assert run_cli(EXAMPLE, '-o', output).returncode != 0
+    assert output.read_text() == 'keep me'
+    assert run_cli(EXAMPLE, '-o', output, '--force').returncode == 0
+    assert output.read_bytes().startswith(b'PK')
+
+
+def test_output_must_be_xlsx(tmp_path):
+    output = tmp_path / 'out.txt'
+    assert run_cli(EXAMPLE, '-o', output).returncode != 0
+    assert not output.exists()
+
+
+# Python's audit hook reports every socket or program launch, including those
+# made by libraries, so this fails if anything ever tries to leave the machine.
+def test_no_network_or_other_programs(tmp_path):
+    code = """
+import runpy, sys
+def block(event, args):
+    if event.startswith(('socket.', 'subprocess.', 'os.system', 'os.exec', 'os.spawn', 'os.startfile')):
+        raise SystemExit('blocked: ' + event)
+sys.addaudithook(block)
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name='__main__')
+"""
+    result = subprocess.run([sys.executable, '-c', code, str(SCRIPT), str(EXAMPLE),
+                             '-o', str(tmp_path / 'out.xlsx')], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr

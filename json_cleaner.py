@@ -5,12 +5,17 @@ Usage: python json_cleaner.py alerts.json [-o alerts.xlsx]
 Install: pip install -r requirements.txt
 """
 import argparse
+import codecs
 import json
+import re
 from pathlib import Path
 from openpyxl import Workbook
-from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import Font, PatternFill, Alignment
 from openpyxl.utils import get_column_letter
+
+# Characters an Excel file cannot store: control characters, plus broken Unicode
+# (lone surrogates, U+FFFE, U+FFFF) that would leave the workbook unreadable.
+UNSTORABLE = re.compile('[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]')
 
 # Columns written to the spreadsheet, in order. If you add or remove one,
 # update the matching entry in `widths` inside convert().
@@ -38,7 +43,10 @@ def records_from(data):
 # Read the input file and yield its records. Tries the whole file as one JSON
 # document first, then falls back to NDJSON (one JSON object per line).
 def load_records(path):
-    text = path.read_text(encoding='utf-8-sig')
+    raw = path.read_bytes()
+    # Windows PowerShell's `>` saves UTF-16, which starts with a byte-order mark.
+    is_utf16 = raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE))
+    text = raw.decode('utf-16' if is_utf16 else 'utf-8-sig')
     try:
         yield from records_from(json.loads(text))
     except json.JSONDecodeError:
@@ -80,10 +88,10 @@ def cell_value(value):
         value = json.dumps(value, ensure_ascii=False)
     else:
         value = str(value)
-    # Excel files cannot store control characters (NUL, terminal escapes, ...).
-    value = ILLEGAL_CHARACTERS_RE.sub('', value)
+    value = UNSTORABLE.sub('', value)
     # Prevent Excel formula injection from untrusted log content.
-    if value.startswith(('=', '+', '-', '@', '\t', '\r', '\n')):
+    # Leading whitespace is ignored because it can hide a formula.
+    if value.startswith(('\t', '\r', '\n')) or value.lstrip().startswith(('=', '+', '-', '@')):
         value = "'" + value
     # 32,767 characters is Excel's limit for a single cell.
     return value[:32767]
@@ -96,12 +104,18 @@ def convert(input_path, output_path):
     ws.title = 'Security Alerts'
     ws.append(FIELDS)
     count = 0
+    found_data = False
     for record in load_records(input_path):
-        ws.append([cell_value(lookup(record, field)) for field in FIELDS])
+        row = [cell_value(lookup(record, field)) for field in FIELDS]
+        found_data = found_data or any(row)
+        ws.append(row)
         count += 1
         # Excel's sheet limit is 1,048,576 rows, including the header.
         if count >= 1048575:
             raise ValueError('Excel row limit reached; split input into smaller files.')
+    # Stop here rather than save a blank sheet that looks like "no alerts".
+    if not found_data:
+        raise ValueError('No records with the expected fields were found.')
     for cell in ws[1]:
         cell.fill = PatternFill('solid', fgColor='17365D')
         cell.font = Font(bold=True, color='FFFFFF')
@@ -121,13 +135,24 @@ def main():
     parser = argparse.ArgumentParser(description='Clean JSON/NDJSON security alerts into Excel columns.')
     parser.add_argument('input', type=Path, help='Input .json or .ndjson file')
     parser.add_argument('-o', '--output', type=Path, help='Output .xlsx file')
+    parser.add_argument('-f', '--force', action='store_true', help='Overwrite the output file if it exists')
     args = parser.parse_args()
     if not args.input.is_file():
         parser.error(f'File not found: {args.input}')
     output = args.output or args.input.with_suffix('.xlsx')
     if output.resolve() == args.input.resolve():
         parser.error('Output must differ from input')
-    count = convert(args.input, output)
+    if output.suffix.lower() != '.xlsx':
+        parser.error('Output file name must end in .xlsx')
+    if output.exists() and not args.force:
+        parser.error(f'{output} already exists. Use --force to overwrite it.')
+    # Bad input should give a short message, not a Python traceback.
+    try:
+        count = convert(args.input, output)
+    except RecursionError:
+        parser.exit(1, 'Error: the JSON is nested too deeply to read.\n')
+    except (ValueError, OSError) as exc:
+        parser.exit(1, f'Error: {exc}\n')
     print(f'Saved {count} records to {output}')
 
 if __name__ == '__main__':
