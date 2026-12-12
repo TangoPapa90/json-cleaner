@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+"""JSON Cleaner: convert Kibana/Elastic JSON or NDJSON into a filterable Excel workbook.
+
+Usage: python json_cleaner.py alerts.json [-o alerts.xlsx]
+Install: pip install -r requirements.txt
+"""
+import argparse
+import json
+from pathlib import Path
+from openpyxl import Workbook
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+from openpyxl.styles import Font, PatternFill, Alignment
+from openpyxl.utils import get_column_letter
+
+# Columns written to the spreadsheet, in order. If you add or remove one,
+# update the matching entry in `widths` inside convert().
+FIELDS = [
+    '@timestamp', 'kibana.alert.workflow_status', 'message',
+    'event.category', 'event.action', 'host.name', 'source.ip',
+    'destination.ip', 'user.name', 'process.name', 'process.executable',
+    'data_stream.namespace', 'kibana.alert.rule.name',
+]
+
+# Walk the parsed JSON and yield one record per log entry, unwrapping the
+# containers Elastic uses (search responses, result lists, plain arrays).
+def records_from(data):
+    if isinstance(data, list):
+        for item in data:
+            yield from records_from(item)
+    elif isinstance(data, dict):
+        if isinstance(data.get('hits'), dict) and isinstance(data['hits'].get('hits'), list):
+            yield from records_from(data['hits']['hits'])
+        elif isinstance(data.get('results'), list):
+            yield from records_from(data['results'])
+        else:
+            yield data
+
+# Read the input file and yield its records. Tries the whole file as one JSON
+# document first, then falls back to NDJSON (one JSON object per line).
+def load_records(path):
+    text = path.read_text(encoding='utf-8-sig')
+    try:
+        yield from records_from(json.loads(text))
+    except json.JSONDecodeError:
+        # Not splitlines(): it also breaks on characters like U+2028, which are
+        # legal inside a JSON string and would cut a record in half.
+        for line_num, line in enumerate(text.split('\n'), 1):
+            if line.strip():
+                try:
+                    yield from records_from(json.loads(line))
+                except json.JSONDecodeError as exc:
+                    raise ValueError(f'Invalid JSON on line {line_num}: {exc}') from exc
+
+# Find a dotted field such as 'host.name', whether it is stored as a flat key
+# ({'host.name': ...}) or as nested objects ({'host': {'name': ...}}).
+def lookup(record, field):
+    # Elasticsearch hits commonly store values in _source or fields.
+    sources = [record.get('_source', {}), record.get('fields', {}), record]
+    for source in sources:
+        if not isinstance(source, dict):
+            continue
+        if field in source:
+            return source[field]
+        node = source
+        for part in field.split('.'):
+            if not isinstance(node, dict) or part not in node:
+                break
+            node = node[part]
+        else:
+            return node
+    return None
+
+# Turn any JSON value into text that is safe to put in an Excel cell.
+def cell_value(value):
+    if value is None:
+        return ''
+    if isinstance(value, list):
+        value = ', '.join(str(v) if not isinstance(v, (dict, list)) else json.dumps(v, ensure_ascii=False) for v in value)
+    elif isinstance(value, dict):
+        value = json.dumps(value, ensure_ascii=False)
+    else:
+        value = str(value)
+    # Excel files cannot store control characters (NUL, terminal escapes, ...).
+    value = ILLEGAL_CHARACTERS_RE.sub('', value)
+    # Prevent Excel formula injection from untrusted log content.
+    if value.startswith(('=', '+', '-', '@', '\t', '\r', '\n')):
+        value = "'" + value
+    # 32,767 characters is Excel's limit for a single cell.
+    return value[:32767]
+
+# Build the workbook: one row per record, a styled header, filters and a frozen
+# top row. Returns the number of records written.
+def convert(input_path, output_path):
+    wb = Workbook(write_only=False)
+    ws = wb.active
+    ws.title = 'Security Alerts'
+    ws.append(FIELDS)
+    count = 0
+    for record in load_records(input_path):
+        ws.append([cell_value(lookup(record, field)) for field in FIELDS])
+        count += 1
+        # Excel's sheet limit is 1,048,576 rows, including the header.
+        if count >= 1048575:
+            raise ValueError('Excel row limit reached; split input into smaller files.')
+    for cell in ws[1]:
+        cell.fill = PatternFill('solid', fgColor='17365D')
+        cell.font = Font(bold=True, color='FFFFFF')
+        cell.alignment = Alignment(wrap_text=True, vertical='center')
+    ws.row_dimensions[1].height = 34
+    widths = [24, 30, 65, 24, 28, 28, 20, 20, 26, 26, 52, 28, 48]
+    for index, width in enumerate(widths, 1):
+        ws.column_dimensions[get_column_letter(index)].width = width
+    ws.freeze_panes = 'A2'
+    ws.auto_filter.ref = f'A1:{get_column_letter(len(FIELDS))}{count + 1}'
+    ws.sheet_view.showGridLines = False
+    wb.save(output_path)
+    return count
+
+# Command-line entry point.
+def main():
+    parser = argparse.ArgumentParser(description='Clean JSON/NDJSON security alerts into Excel columns.')
+    parser.add_argument('input', type=Path, help='Input .json or .ndjson file')
+    parser.add_argument('-o', '--output', type=Path, help='Output .xlsx file')
+    args = parser.parse_args()
+    if not args.input.is_file():
+        parser.error(f'File not found: {args.input}')
+    output = args.output or args.input.with_suffix('.xlsx')
+    if output.resolve() == args.input.resolve():
+        parser.error('Output must differ from input')
+    count = convert(args.input, output)
+    print(f'Saved {count} records to {output}')
+
+if __name__ == '__main__':
+    main()

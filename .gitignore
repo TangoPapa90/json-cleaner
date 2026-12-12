@@ -1,0 +1,12 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Real logs and generated workbooks can hold sensitive data, so keep them out of git
+*.json
+*.ndjson
+*.xlsx
+!examples/sample_alerts.ndjson
