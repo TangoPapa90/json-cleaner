@@ -1,4 +1,4 @@
-# JSON Cleaner
+# JSON Cleaner v0.5
 
 Turn a wall of Elastic/Kibana JSON into an Excel spreadsheet you can actually read.
 
