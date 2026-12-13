@@ -29,6 +29,8 @@ except ImportError:
             pass
     sys.exit(1)
 
+__version__ = '1.0'
+
 # Characters an Excel file cannot store: control characters, plus broken Unicode
 # (lone surrogates, U+FFFE, U+FFFF) that would leave the workbook unreadable.
 UNSTORABLE = re.compile('[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]')
@@ -207,6 +209,7 @@ def main():
     parser = argparse.ArgumentParser(description='Clean JSON/NDJSON security alerts into Excel columns.')
     parser.add_argument('input', type=Path, help='Input .json or .ndjson file')
     parser.add_argument('-o', '--output', type=Path, help='Output .xlsx file')
+    parser.add_argument('--version', action='version', version=f'JSON Cleaner {__version__}')
     parser.add_argument('-f', '--force', action='store_true', help='Overwrite the output file if it exists')
     args = parser.parse_args()
     if not args.input.is_file():

@@ -1,4 +1,4 @@
-# JSON Cleaner v0.5
+# JSON Cleaner v1.0
 
 Turn a wall of Elastic/Kibana JSON into an Excel spreadsheet you can actually read.
 
@@ -30,7 +30,7 @@ python -m pip install -r requirements.txt
 
 ## Use: drag and drop
 
-1. Run `json_cleaner.py`. On Windows you can double-click it; otherwise run `python json_cleaner.py`.
+1. On Windows, double-click `JSON Cleaner.bat`. On macOS or Linux, run `python3 json_cleaner.py` in a terminal.
 2. Drag your JSON log onto the window that opens, then press Enter.
 3. The Excel file appears in the same folder as your log.
 
