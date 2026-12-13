@@ -1,4 +1,4 @@
-# JSON Cleaner v1.0
+# JSON Cleaner v1.1
 
 Turn a wall of Elastic/Kibana JSON into an Excel spreadsheet you can actually read.
 
@@ -30,7 +30,7 @@ python -m pip install -r requirements.txt
 
 ## Use: drag and drop
 
-1. On Windows, double-click `JSON Cleaner.bat`. On macOS or Linux, run `python3 json_cleaner.py` in a terminal.
+1. On Windows, double-click `JSON Cleaner.bat`. Keep it in the same folder as `json_cleaner.py`. On macOS or Linux, run `python3 json_cleaner.py` in a terminal.
 2. Drag your JSON log onto the window that opens, then press Enter.
 3. The Excel file appears in the same folder as your log.
 
@@ -67,7 +67,7 @@ Fields are found inside `_source`, inside `fields`, or at the top level of a rec
 
 ## Columns
 
-`@timestamp`, `kibana.alert.workflow_status`, `message`, `event.category`, `event.action`, `host.name`, `source.ip`, `destination.ip`, `user.name`, `process.name`, `process.executable`, `data_stream.namespace`, `kibana.alert.rule.name`
+`@timestamp`, `kibana.alert.workflow_status`, `kibana.alert.severity`, `kibana.alert.risk_score`, `message`, `event.category`, `event.action`, `host.name`, `source.ip`, `destination.ip`, `user.name`, `process.name`, `process.executable`, `process.command_line`, `process.parent.name`, `data_stream.namespace`, `kibana.alert.rule.name`
 
 Fields not in this list are left out of the spreadsheet, and listed fields missing from a record are blank. To change the columns, edit `FIELDS` at the top of `json_cleaner.py`, and the matching `widths` list in `convert()`.
 
@@ -76,7 +76,7 @@ Fields not in this list are left out of the spreadsheet, and listed fields missi
 - **Formulas:** log text starting with `=`, `+`, `-` or `@` gets a leading `'` so Excel won't run it as a formula.
 - **Control characters and broken Unicode** are removed, because Excel files can't store them.
 - **Long values** are cut at 32,767 characters, Excel's limit per cell.
-- **Everything is stored as text**, including timestamps.
+- **Numbers** such as risk scores are stored as numbers, so they sort correctly. Everything else is stored as text, including timestamps.
 - **Large files:** the whole input is loaded into memory, and one sheet holds about a million records.
 - **"No records with the expected fields were found"** usually means the records are nested in a wrapper the script doesn't know, such as `rawResponse` from Kibana's Inspect panel. Copy out the inner object containing `hits` and convert that.
 

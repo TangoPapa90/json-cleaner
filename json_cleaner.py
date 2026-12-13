@@ -29,7 +29,7 @@ except ImportError:
             pass
     sys.exit(1)
 
-__version__ = '1.0'
+__version__ = '1.1'
 
 # Characters an Excel file cannot store: control characters, plus broken Unicode
 # (lone surrogates, U+FFFE, U+FFFF) that would leave the workbook unreadable.
@@ -38,10 +38,11 @@ UNSTORABLE = re.compile('[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]')
 # Columns written to the spreadsheet, in order. If you add or remove one,
 # update the matching entry in `widths` inside convert().
 FIELDS = [
-    '@timestamp', 'kibana.alert.workflow_status', 'message',
-    'event.category', 'event.action', 'host.name', 'source.ip',
-    'destination.ip', 'user.name', 'process.name', 'process.executable',
-    'data_stream.namespace', 'kibana.alert.rule.name',
+    '@timestamp', 'kibana.alert.workflow_status', 'kibana.alert.severity',
+    'kibana.alert.risk_score', 'message', 'event.category', 'event.action',
+    'host.name', 'source.ip', 'destination.ip', 'user.name',
+    'process.name', 'process.executable', 'process.command_line',
+    'process.parent.name', 'data_stream.namespace', 'kibana.alert.rule.name',
 ]
 
 # Walk the parsed JSON and yield one record per log entry, unwrapping the
@@ -96,8 +97,15 @@ def lookup(record, field):
             return node
     return None
 
-# Turn any JSON value into text that is safe to put in an Excel cell.
+# Turn any JSON value into something safe to put in an Excel cell.
 def cell_value(value):
+    # Kibana often wraps a single value in a list, such as [47].
+    if isinstance(value, list) and len(value) == 1 and not isinstance(value[0], (dict, list)):
+        value = value[0]
+    # Keep numbers as numbers so risk scores sort correctly. Excel is only exact
+    # to 15 digits, so anything longer is stored as text below.
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and abs(value) < 10**15:
+        return value
     if value is None:
         return ''
     if isinstance(value, list):
@@ -125,7 +133,7 @@ def convert(input_path, output_path):
     found_data = False
     for record in load_records(input_path):
         row = [cell_value(lookup(record, field)) for field in FIELDS]
-        found_data = found_data or any(row)
+        found_data = found_data or any(value != '' for value in row)
         ws.append(row)
         count += 1
         # Excel's sheet limit is 1,048,576 rows, including the header.
@@ -139,7 +147,7 @@ def convert(input_path, output_path):
         cell.font = Font(bold=True, color='FFFFFF')
         cell.alignment = Alignment(wrap_text=True, vertical='center')
     ws.row_dimensions[1].height = 34
-    widths = [24, 30, 65, 24, 28, 28, 20, 20, 26, 26, 52, 28, 48]
+    widths = [24, 30, 24, 26, 65, 24, 28, 28, 20, 20, 26, 26, 52, 65, 26, 28, 48]
     for index, width in enumerate(widths, 1):
         ws.column_dimensions[get_column_letter(index)].width = width
     ws.freeze_panes = 'A2'

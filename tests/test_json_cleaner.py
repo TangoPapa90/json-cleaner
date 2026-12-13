@@ -170,3 +170,26 @@ def test_drag_and_drop_session(tmp_path):
     assert 'Error: Invalid JSON' in result.stdout
     assert result.stdout.count('Saved 2 records') == 2
     assert sorted(p.name for p in folder.glob('*.xlsx')) == ['alerts (1).xlsx', 'alerts.xlsx']
+
+
+# Scores must be numbers, or Excel would sort 100 before 47.
+@pytest.mark.parametrize('score, expected', [
+    (47, 47), ([47], 47), (0, 0), (10**20, str(10**20)), (float('nan'), 'nan'),
+])
+def test_numbers_stay_numbers(score, expected, tmp_path):
+    rows = rows_from(json.dumps({'kibana.alert.risk_score': score}), tmp_path)
+    assert rows[0]['kibana.alert.risk_score'] == expected
+
+
+def test_every_column_has_a_width(tmp_path):
+    convert(EXAMPLE, tmp_path / 'out.xlsx')
+    sheet = load_workbook(tmp_path / 'out.xlsx').active
+    assert len(sheet.column_dimensions) == len(FIELDS)
+
+
+def test_triage_columns(tmp_path):
+    first = rows_from(EXAMPLE.read_text(encoding='utf-8'), tmp_path)[0]
+    assert first['kibana.alert.severity'] == 'high'
+    assert first['kibana.alert.risk_score'] == 73
+    assert first['process.command_line'].startswith('powershell.exe')
+    assert first['process.parent.name'] == 'WINWORD.EXE'
