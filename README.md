@@ -2,6 +2,10 @@
 
 Turn a wall of Elastic/Kibana JSON into an Excel spreadsheet you can actually read.
 
+## [⬇️ Download JSON-Cleaner.zip](https://github.com/TangoPapa90/json-cleaner/releases/latest/download/JSON-Cleaner.zip)
+
+One ZIP with everything you need. Extract it, then follow the [install](#install) steps once.
+
 Sometimes all you have is a raw JSON export of your logs or alerts. JSON Cleaner is a small Python script that pulls out the useful fields and writes them to an `.xlsx` file, with one row per record.
 
 **Before**
@@ -22,7 +26,7 @@ It runs entirely on your computer. Your logs are never uploaded, and your input 
 
 ## Install
 
-You need Python 3.9 or newer. Download or clone this repo, then run this in its folder:
+You need Python 3.9 or newer. [Download the ZIP](https://github.com/TangoPapa90/json-cleaner/releases/latest/download/JSON-Cleaner.zip), right-click it and choose **Extract All**. Then open a terminal in the extracted folder and run this once:
 
 ```
 python -m pip install -r requirements.txt
